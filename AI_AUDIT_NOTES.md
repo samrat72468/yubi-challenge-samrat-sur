@@ -36,3 +36,20 @@ Honest log of bugs in AI-written code that a test or check caught. Newest last.
 - **Root cause:** relying on a floating runner label instead of a pinned image.
 - **Fix:** pinned all jobs to `ubuntu-24.04` and added `fail-fast: false` to the Python matrix so
   one failing version no longer cancels the other.
+
+## Phase 4 – I/O, CLI, data generator (2026-12-06)
+
+### 4. Wrong invariant in an end-to-end test: "Macaulay >= modified duration"
+- **What was wrong:** I asserted `macaulay_duration >= mod_duration` for every priced row.
+  That only holds for non-negative yields: modified = Macaulay / (1 + y/f), which exceeds
+  Macaulay when y < 0 (the generated data deliberately contains -0.5% yields).
+- **Caught by:** `tests/test_cli_e2e.py::test_oos_ok_rows_are_internally_consistent` on the
+  out-of-sample file (3.31797 vs 3.32212 for a negative-yield row). The engine was correct.
+- **Fix:** replaced the assertion by the exact identity `mod * (1 + y/f) == macaulay`.
+
+### 5. CSV reader rejected a quoted field preceded by a space
+- **What was wrong:** `99.5, "X,1" ,ACT/365F,...` was split at the comma inside the quotes
+  (row reported as having 10 fields instead of 9), because Python's csv module only recognises a
+  quote at the very start of a field by default. Hand-edited reviewer files often have `a, "b"`.
+- **Caught by:** `tests/test_io.py::test_header_case_order_whitespace_bom_extra_columns_blank_lines`.
+- **Fix:** open the reader with `skipinitialspace=True` (values are stripped anyway).
