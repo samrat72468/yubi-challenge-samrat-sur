@@ -36,6 +36,14 @@ Honest log of bugs in AI-written code that a test or check caught. Newest last.
 - **Root cause:** relying on a floating runner label instead of a pinned image.
 - **Fix:** pinned all jobs to `ubuntu-24.04` and added `fail-fast: false` to the Python matrix so
   one failing version no longer cancels the other.
+- **Follow-up slip (my own command error):** the first attempt edited the workflow with
+  `sed -i 's/ubuntu-latest/ubuntu-24.04/g' ...` chained with `&&` to the Python edit. macOS (BSD)
+  `sed -i` needs a backup-suffix argument, so it failed, the `&&` chain skipped the real edit,
+  and the audit note was committed and pushed alone as `a05103d` ("ci: pin runner to
+  ubuntu-24.04") without the pin taking effect. The Actions run for `a05103d` failed again
+  (same Python 3.9 error). Caught by reading the CI result and `git status`/the file contents,
+  not by a test. Fixed in `12d520e` by applying the change with a Python script; the following
+  CI runs (docker, local 3.9, local 3.11) all passed.
 
 ## Phase 4 – I/O, CLI, data generator (2026-12-06)
 
