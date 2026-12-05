@@ -23,3 +23,16 @@ Honest log of bugs in AI-written code that a test or check caught. Newest last.
   (engine 1.9143057 vs expected 1.9122). Re-derived by hand: 1.456311 + 2.827787 + 4.118138 +
   183.028332 = 191.430568 -> 1.914306.
 - **Fix:** corrected the expected value and the arithmetic comment (no engine change).
+
+## CI – runner image (2026-12-05)
+
+### 3. Assumed `ubuntu-latest` would keep supporting Python 3.9
+- **What was wrong:** the workflow used `runs-on: ubuntu-latest`. GitHub moved that label to
+  Ubuntu 26.04, which has no Python 3.9 build for `actions/setup-python@v5`, so the
+  "local (3.9)" job failed with "The version '3.9' with architecture 'x64' was not found for
+  Ubuntu 26.04".
+- **Caught by:** the GitHub Actions log of the `local (3.9)` job (not by a local test; the Mac
+  runs 3.9 directly).
+- **Root cause:** relying on a floating runner label instead of a pinned image.
+- **Fix:** pinned all jobs to `ubuntu-24.04` and added `fail-fast: false` to the Python matrix so
+  one failing version no longer cancels the other.
