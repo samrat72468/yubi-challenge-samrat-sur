@@ -181,6 +181,15 @@ def dirty_price_from_yield(bond: FixedRateBond, settlement: date, ytm: float) ->
     return _pv(profile.times, profile.amounts, _periodic_rate(ytm, bond.frequency))
 
 
+def dirty_price_from_profile(profile: FlowProfile, ytm: float) -> float:
+    """Dirty price from an already-built `FlowProfile` (skips schedule work).
+
+    Same maths as `dirty_price_from_yield`; useful when one bond is priced at
+    many yields, and for benchmarking the pure discounting arithmetic.
+    """
+    return _pv(profile.times, profile.amounts, _periodic_rate(ytm, profile.frequency))
+
+
 def clean_price_from_yield(bond: FixedRateBond, settlement: date, ytm: float) -> float:
     """Quoted price: dirty price minus accrued interest, per 100 face."""
     profile = build_profile(bond, settlement)
@@ -310,6 +319,12 @@ def _solve_dirty(profile: FlowProfile, dirty: float) -> YieldSolution:
 def _check_price(price: float) -> None:
     if not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0:
         raise ValueError("price must be a positive finite number; got %r" % (price,))
+
+
+def yield_from_dirty_profile(profile: FlowProfile, dirty_price: float) -> YieldSolution:
+    """Yield solver on an already-built `FlowProfile` (dirty price per 100)."""
+    _check_price(dirty_price)
+    return _solve_dirty(profile, dirty_price)
 
 
 def yield_from_price(bond: FixedRateBond, settlement: date,
