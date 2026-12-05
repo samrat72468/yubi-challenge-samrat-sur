@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from bondengine.cli import main
-from bondengine.io import read_bonds
+from bondengine.curve import ZeroCurve, price_from_curve
+from bondengine.io import read_bonds, read_curve
 from bondengine.pricing import clean_price_from_yield
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,6 +69,7 @@ def test_oos_summary_printed(oos):
     _, proc, results = oos
     ok = sum(1 for r in results if r["status"] == "ok")
     assert "Rows priced: %d" % ok in proc.stdout
+    assert "Rows with curve_price and z_spread: %d" % ok in proc.stdout
     assert "Rows rejected" in proc.stdout and "Time taken" in proc.stdout
     assert 0.9 * 400 <= ok < 400   # some deliberately malformed rows, most valid
 
@@ -77,10 +79,10 @@ def test_oos_ok_rows_are_internally_consistent(oos):
     by_id = {rec.id: rec for rec in read_bonds(str(d / "bonds.csv")) if rec.bond}
     checked = 0
     for row in results:
-        if row["status"] != "ok":
-            assert row["error"] and row["clean"] == ""
+        if row["status"] == "error":
+            assert row["error"] and row["clean"] == "" and row["curve_price"] == ""
             continue
-        assert row["error"] == ""
+        assert row["status"] == "ok" and row["error"] == ""   # no curve failures on this data
         rec = by_id[row["id"]]
         clean, dirty, accrued = float(row["clean"]), float(row["dirty"]), float(row["accrued"])
         assert dirty == pytest.approx(clean + accrued, abs=1e-9)
@@ -179,10 +181,6 @@ def test_file_level_failures_exit_code_2(tmp_path):
     assert r.returncode == 2 and "missing required column" in r.stderr
     bad_date = run_cli(good, None, out, settlement="2025-02-30", check=False)
     assert bad_date.returncode == 2 and "settlement" in bad_date.stderr
-    bad_curve = tmp_path / "bc.csv"
-    bad_curve.write_text("x,y\n1,2\n")
-    r = run_cli(good, bad_curve, out, check=False)
-    assert r.returncode == 2 and "tenor_years" in r.stderr
 
 
 def test_in_process_main_creates_output_directory(tmp_path, capsys):
@@ -198,3 +196,106 @@ def test_larger_file_runs_quickly(tmp_path):
     generate(tmp_path, 99, 5000)
     proc = run_cli(tmp_path / "bonds.csv", None, tmp_path / "r.csv")
     assert "Rows read: 5000" in proc.stdout
+
+
+# --------------------------- curve wiring (phase 6) ---------------------------
+
+def test_oos_curve_price_and_z_spread_are_populated_and_correct(oos):
+    d, _, results = oos
+    curve = ZeroCurve.from_pillars(read_curve(str(d / "curve.csv")).pillars)
+    by_id = {rec.id: rec for rec in read_bonds(str(d / "bonds.csv")) if rec.bond}
+    populated = 0
+    for row in results:
+        if row["status"] != "ok":
+            continue
+        assert row["curve_price"] != "" and row["z_spread"] != ""
+        rec = by_id[row["id"]]
+        cp, z, clean = float(row["curve_price"]), float(row["z_spread"]), float(row["clean"])
+        # recomputed independently of the CLI wiring
+        assert cp == pytest.approx(price_from_curve(rec.bond, curve, SETTLEMENT), abs=1e-9)
+        # the reported spread really reprices the bond to its market clean price
+        assert price_from_curve(rec.bond, curve, SETTLEMENT, z_spread=z) == pytest.approx(
+            clean, abs=1e-8)
+        assert -1.0 < z < 1.0
+        populated += 1
+    assert populated > 350
+
+
+def test_without_curve_the_curve_columns_are_blank_but_rows_are_ok(oos, tmp_path):
+    d, _, with_curve = oos
+    out = tmp_path / "nocurve.csv"
+    proc = run_cli(d / "bonds.csv", None, out)
+    rows = read_results(out)
+    assert "Curve: none supplied" in proc.stdout
+    assert all(r["curve_price"] == "" and r["z_spread"] == "" for r in rows)
+    # price-from-yield analytics are unaffected by the curve
+    for a, b in zip(rows, with_curve):
+        assert {k: a[k] for k in ("id", "status", "clean", "ytm", "dv01")} == \
+               {k: b[k] for k in ("id", "status", "clean", "ytm", "dv01")}
+
+
+BAD_CURVES = {
+    "missing_file": None,
+    "wrong_header": "x,y\n1,2\n",
+    "empty_file": "",
+    "header_only": "tenor_years,zero_rate\n",
+    "unsorted": "tenor_years,zero_rate\n5,0.04\n1,0.03\n",
+    "duplicate_tenor": "tenor_years,zero_rate\n1,0.03\n1,0.04\n",
+    "all_rows_bad": "tenor_years,zero_rate\n0,0.03\nabc,0.04\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_CURVES))
+def test_bad_or_missing_curve_never_crashes_price_from_yield_rows(oos, tmp_path, name):
+    d, _, with_curve = oos
+    curve = tmp_path / "curve.csv"
+    if BAD_CURVES[name] is not None:
+        curve.write_text(BAD_CURVES[name])
+    out = tmp_path / "o.csv"
+    proc = run_cli(d / "bonds.csv", curve, out, check=False)
+    assert proc.returncode == 0, proc.stderr
+    rows = read_results(out)
+    assert "warning: curve file ignored" in proc.stderr
+    assert "Curve unusable" in proc.stdout
+    for r, ref in zip(rows, with_curve):
+        assert r["status"] == ref["status"] and r["clean"] == ref["clean"]
+        assert r["curve_price"] == "" and r["z_spread"] == ""
+
+
+def test_curve_with_some_bad_rows_is_used_and_reported(oos, tmp_path):
+    d, _, _ = oos
+    good = (d / "curve.csv").read_text()
+    curve = tmp_path / "curve.csv"
+    curve.write_text(good + "abc,0.05\n-1,0.02\n")
+    proc = run_cli(d / "bonds.csv", curve, tmp_path / "o.csv")
+    assert "Curve: 12 pillars loaded, 2 rows rejected" in proc.stdout
+    assert "curve row(s) rejected" in proc.stderr
+    rows = read_results(tmp_path / "o.csv")
+    assert any(r["curve_price"] != "" for r in rows)
+
+
+def test_row_whose_z_spread_is_unreachable_is_partial_not_error(tmp_path):
+    # A 10y monthly bond quoted at an absurd price of 1e100: the yield solver can reach it
+    # (monthly compounding gives a huge dynamic range) but no z-spread inside the search
+    # limits can, so only the curve step fails and the yield analytics survive.
+    bonds = tmp_path / "b.csv"
+    bonds.write_text("id,issue_date,maturity_date,coupon_rate,face,frequency,day_count,clean_price\n"
+                     "NORMAL,2024-01-01,2034-01-01,0.05,100,2,30/360,99\n"
+                     "ABSURD,2024-01-01,2034-01-01,0.05,100,12,30/360,1e100\n")
+    curve = tmp_path / "c.csv"
+    curve.write_text("tenor_years,zero_rate\n1,0.03\n10,0.04\n")
+    proc = run_cli(bonds, curve, tmp_path / "o.csv")
+    rows = read_results(tmp_path / "o.csv")
+    assert rows[0]["status"] == "ok" and rows[0]["z_spread"] != ""
+    assert rows[1]["status"] == "partial"
+    assert rows[1]["clean"] != "" and rows[1]["ytm"] != ""
+    assert rows[1]["curve_price"] == "" and rows[1]["z_spread"] == ""
+    assert "curve analytics failed" in rows[1]["error"]
+    assert "Rows priced: 2" in proc.stdout
+    assert "Rows priced without curve analytics: 1" in proc.stdout
+
+
+def test_bonds_file_problems_are_still_fatal_even_with_good_curve(oos, tmp_path):
+    d, _, _ = oos
+    r = run_cli(tmp_path / "nope.csv", d / "curve.csv", tmp_path / "o.csv", check=False)
+    assert r.returncode == 2 and "cannot read" in r.stderr

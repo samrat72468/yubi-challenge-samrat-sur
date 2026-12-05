@@ -408,11 +408,17 @@ class PriceResult:
 
 def price_bond(bond: FixedRateBond, settlement: date,
                ytm: Optional[float] = None,
-               clean_price: Optional[float] = None) -> PriceResult:
-    """Full analytics from EITHER a yield or a clean price (exactly one)."""
+               clean_price: Optional[float] = None,
+               profile: Optional[FlowProfile] = None) -> PriceResult:
+    """Full analytics from EITHER a yield or a clean price (exactly one).
+
+    Pass a prebuilt `profile` to avoid rebuilding the schedule when the caller
+    (e.g. the CLI's curve step) needs it as well.
+    """
     if (ytm is None) == (clean_price is None):
         raise ValueError("provide exactly one of ytm or clean_price")
-    profile = build_profile(bond, settlement)
+    if profile is None:
+        profile = build_profile(bond, settlement)
     iterations, used_bisection = 0, False
     if ytm is None:
         _check_price(clean_price)

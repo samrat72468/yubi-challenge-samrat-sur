@@ -50,4 +50,12 @@ tenor_years,zero_rate
 
 ### Results CSV
 `id, clean, dirty, accrued, ytm, macaulay_duration, mod_duration, convexity, dv01, curve_price, z_spread, status, error`
-(prices, accrued and DV01 are per 100 face; `curve_price` / `z_spread` are filled in once the curve phase lands).
+Prices, accrued and DV01 are per 100 face.
+
+- `curve_price`: clean price from discounting each flow on the zero curve (continuous compounding,
+  linear interpolation on zero rates, flat extrapolation; time = ACT/365F years from settlement).
+- `z_spread`: the parallel shift (continuous, decimal) of the curve that reprices the bond to its
+  market clean price (`clean`, either given or implied by the input yield).
+- `status`: `ok`, `partial` (yield analytics fine, curve step failed for that row; see `error`) or `error`.
+- A missing, unreadable or invalid curve file never stops the run: `curve_price` and `z_spread` stay
+  blank, and the summary and stderr say why. Without `--curve` they are blank too.
