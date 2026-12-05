@@ -12,6 +12,9 @@ that is easy to audit, and a NumPy-vectorised engine for throughput.
 ## The one command
 
 ```bash
+git clone https://github.com/samrat72468/yubi-challenge-samrat-sur.git
+cd yubi-challenge-samrat-sur
+
 make run      # official: builds the Docker image and runs the whole pipeline inside it
 make local    # no-Docker alternative: .venv + pinned deps + the same pipeline script
 ```
