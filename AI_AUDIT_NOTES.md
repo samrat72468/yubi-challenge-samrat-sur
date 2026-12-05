@@ -2,6 +2,9 @@
 
 Honest log of bugs in AI-written code that a test or check caught. Newest last.
 
+AI tool used: an AI coding assistant (the specific tool is declared in the application form).
+Every entry below is a real incident from this project: what was wrong, how it was caught, and the fix.
+
 ## Phase 3 – pricing engine (2026-12-05)
 
 ### 1. Solver accepted an out-of-domain starting point (unreachable price not rejected)
